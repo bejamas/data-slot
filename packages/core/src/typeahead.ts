@@ -19,10 +19,13 @@ export interface TypeaheadController {
    */
   match(char: string, labels: readonly string[], currentIndex: number): number;
   /**
-   * Whether a search session is active: true from the first typed character until the
-   * reset timer fires (or `reset()` is called).
+   * Whether `char` would continue the search in progress: characters have been typed
+   * since the last reset and some label starts with them followed by `char`.
+   *
+   * Changes neither the buffer nor the reset timer. Use it to decide whether Space is
+   * part of a multi-word search or should activate the highlighted item.
    */
-  readonly isActive: boolean;
+  continues(char: string, labels: readonly string[]): boolean;
   /** Clear the buffer and cancel the pending reset timer. */
   reset(): void;
   /** Alias of `reset`, for cleanup arrays. */
@@ -71,5 +74,11 @@ export function createTypeahead(options: TypeaheadOptions = {}): TypeaheadContro
     return matchIndex;
   };
 
-  return { match, get isActive() { return timeoutId !== null; }, reset, destroy: reset };
+  const continues = (char: string, labels: readonly string[]): boolean => {
+    if (buffer === "") return false;
+    const next = buffer + char.toLowerCase();
+    return labels.some((label) => label.toLowerCase().startsWith(next));
+  };
+
+  return { match, continues, reset, destroy: reset };
 }

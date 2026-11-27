@@ -2302,4 +2302,63 @@ describe('core/typeahead', () => {
     typeahead.destroy()
     expect(calls).toEqual([{ name: 'set', delay: 123 }, { name: 'clear:42' }])
   })
+
+  describe('continues', () => {
+    const places = ['New Jersey', 'New York', 'Nevada']
+
+    it('is false before anything is typed', () => {
+      const typeahead = createTypeahead()
+      expect(typeahead.continues(' ', places)).toBe(false)
+      typeahead.destroy()
+    })
+
+    it('is true when a label starts with the buffer plus the character', () => {
+      const typeahead = createTypeahead()
+      for (const char of 'new') typeahead.match(char, places, -1)
+      expect(typeahead.continues(' ', places)).toBe(true)
+      expect(typeahead.continues('E', ['Newer'])).toBe(true)
+      typeahead.destroy()
+    })
+
+    it('is false when no label starts with the buffer plus the character', () => {
+      const typeahead = createTypeahead()
+      typeahead.match('n', places, -1)
+      expect(typeahead.continues(' ', places)).toBe(false)
+      typeahead.destroy()
+    })
+
+    it('is false when the buffer itself matches nothing', () => {
+      const typeahead = createTypeahead()
+      typeahead.match('z', places, -1)
+      expect(typeahead.continues(' ', places)).toBe(false)
+      typeahead.destroy()
+    })
+
+    it('does not change the buffer', () => {
+      const typeahead = createTypeahead()
+      for (const char of 'new') typeahead.match(char, places, -1)
+      typeahead.continues(' ', places)
+      // Still "new", not "new ": a following "y" would otherwise find New York.
+      expect(typeahead.match('y', places, 0)).toBe(-1)
+      typeahead.destroy()
+    })
+
+    it('does not restart the reset timer', async () => {
+      const typeahead = createTypeahead({ resetDelayMs: 60 })
+      for (const char of 'new') typeahead.match(char, places, -1)
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      expect(typeahead.continues(' ', places)).toBe(true)
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      expect(typeahead.continues(' ', places)).toBe(false)
+      typeahead.destroy()
+    })
+
+    it('is false after reset', () => {
+      const typeahead = createTypeahead()
+      for (const char of 'new') typeahead.match(char, places, -1)
+      typeahead.reset()
+      expect(typeahead.continues(' ', places)).toBe(false)
+      typeahead.destroy()
+    })
+  })
 })

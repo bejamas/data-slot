@@ -1054,6 +1054,98 @@ describe("DropdownMenu", () => {
     });
   });
 
+  describe("typeahead", () => {
+    const filesHtml = `
+      <div data-slot="dropdown-menu" id="root">
+        <button data-slot="dropdown-menu-trigger">File</button>
+        <div data-slot="dropdown-menu-content">
+          <button data-slot="dropdown-menu-item" data-value="new-file">New File</button>
+          <button data-slot="dropdown-menu-item" data-value="new-folder">New Folder</button>
+          <button data-slot="dropdown-menu-item" data-value="open">Open</button>
+        </div>
+      </div>
+    `;
+    const press = (content: HTMLElement, ...keys: string[]) => {
+      for (const key of keys) {
+        content.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      }
+    };
+    const trackSelect = (root: HTMLElement) => {
+      const selected: string[] = [];
+      root.addEventListener("dropdown-menu:select", (e) => {
+        selected.push((e as CustomEvent).detail.value);
+      });
+      return selected;
+    };
+
+    it("highlights the item matching the typed characters", () => {
+      const { trigger, content, items, controller } = setup({}, filesHtml);
+
+      trigger.click();
+      press(content, "o");
+      expect(items[2]?.hasAttribute("data-highlighted")).toBe(true);
+
+      controller.destroy();
+    });
+
+    it("continues a multi-word search on Space instead of activating", () => {
+      const { root, trigger, content, items, controller } = setup({}, filesHtml);
+      const selected = trackSelect(root);
+
+      trigger.click();
+      press(content, "n", "e", "w", " ");
+      expect(selected).toEqual([]);
+      expect(controller.isOpen).toBe(true);
+
+      press(content, "f", "o");
+      expect(items[1]?.hasAttribute("data-highlighted")).toBe(true);
+
+      controller.destroy();
+    });
+
+    it("activates on Space when the search cannot continue with a space", () => {
+      const { root, trigger, content, controller } = setup({}, filesHtml);
+      const selected = trackSelect(root);
+
+      trigger.click();
+      // No label starts with "o "
+      press(content, "o", " ");
+
+      expect(selected).toEqual(["open"]);
+
+      controller.destroy();
+    });
+
+    it("activates on Space after arrow navigation ends the search", () => {
+      const { root, trigger, content, controller } = setup({}, filesHtml);
+      const selected = trackSelect(root);
+
+      trigger.click();
+      // "new" highlights New File; ArrowDown moves to New Folder
+      press(content, "n", "e", "w", "ArrowDown", " ");
+
+      expect(selected).toEqual(["new-folder"]);
+
+      controller.destroy();
+    });
+
+    it("activates on Space after hovering another item ends the search", () => {
+      const { root, trigger, content, items, controller } = setup({}, filesHtml);
+      const selected = trackSelect(root);
+
+      trigger.click();
+      press(content, "n", "e", "w");
+      items[1]?.dispatchEvent(
+        new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" })
+      );
+      press(content, " ");
+
+      expect(selected).toEqual(["new-folder"]);
+
+      controller.destroy();
+    });
+  });
+
   describe("pointer interaction", () => {
     it("highlights and focuses an item on pointer move", () => {
       const { trigger, items, controller } = setup();
