@@ -225,8 +225,8 @@ The content element exposes size variables for height or width transitions:
 | --- | --- |
 | `--accordion-panel-height` | Panel height (`auto` at rest, measured px during transitions, `0px` when closed) |
 | `--accordion-panel-width` | Panel width (`auto` at rest, measured px during transitions, `0px` when closed) |
-| `--radix-accordion-content-height` | Compatibility alias for Tailwind/Radix accordion keyframes |
-| `--radix-accordion-content-width` | Compatibility alias for width-based integrations |
+| `--radix-accordion-content-height` | For Tailwind/Radix accordion keyframes: the panel height plus its top and bottom border, as Radix measures it |
+| `--radix-accordion-content-width` | For width-based integrations: the panel width plus its left and right border |
 
 #### CSS Example
 

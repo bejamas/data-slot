@@ -614,6 +614,184 @@ describe("Accordion", () => {
     controller.destroy();
   });
 
+  const withResizeObserver = async (
+    run: (fire: (index: number) => void) => void | Promise<void>
+  ) => {
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    const callbacks: ResizeObserverCallback[] = [];
+
+    class MockResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        callbacks.push(callback);
+      }
+
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    }
+
+    (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver = MockResizeObserver;
+
+    try {
+      await run((index) => callbacks[index]!([], {} as ResizeObserver));
+    } finally {
+      (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver =
+        OriginalResizeObserver;
+    }
+  };
+
+  const setPanelBorder = (content: HTMLElement) => {
+    content.style.borderStyle = "solid";
+    content.style.borderTopWidth = "4px";
+    content.style.borderBottomWidth = "2px";
+    content.style.borderLeftWidth = "1px";
+    content.style.borderRightWidth = "1px";
+  };
+
+  it("reports the border-box size in the Radix-named panel vars", async () => {
+    const { contents, controller } = setup();
+    const content = contents[0]!;
+    mockScrollSize(content, 120, 240);
+    setPanelBorder(content);
+
+    controller.expand("one");
+
+    // Base UI measures the padding box, Radix the border box.
+    expect(content.style.getPropertyValue("--accordion-panel-height")).toBe("120px");
+    expect(content.style.getPropertyValue("--accordion-panel-width")).toBe("240px");
+    expect(content.style.getPropertyValue("--radix-accordion-content-height")).toBe("126px");
+    expect(content.style.getPropertyValue("--radix-accordion-content-width")).toBe("242px");
+
+    await waitForRaf();
+    expect(content.style.getPropertyValue("--radix-accordion-content-height")).toBe("auto");
+
+    controller.collapse("one");
+    expect(content.style.getPropertyValue("--accordion-panel-height")).toBe("120px");
+    expect(content.style.getPropertyValue("--radix-accordion-content-height")).toBe("126px");
+    expect(content.style.getPropertyValue("--radix-accordion-content-width")).toBe("242px");
+
+    controller.destroy();
+  });
+
+  it("reports the border-box size to keyframe animations on open and on close", async () => {
+    const { contents, controller } = setup();
+    const content = contents[0]!;
+    mockScrollSize(content, 120, 240);
+    setPanelBorder(content);
+
+    content.style.animationName = "accordion-open";
+    content.style.animationDuration = "30ms";
+    content.style.animationDelay = "0ms";
+    content.style.transitionDuration = "0s";
+
+    controller.expand("one");
+    expect(content.style.getPropertyValue("--accordion-panel-height")).toBe("120px");
+    expect(content.style.getPropertyValue("--radix-accordion-content-height")).toBe("126px");
+
+    await wait(40);
+    content.dispatchEvent(new Event("animationend"));
+    expect(content.style.getPropertyValue("--radix-accordion-content-height")).toBe("auto");
+
+    controller.collapse("one");
+    expect(content.style.getPropertyValue("--accordion-panel-height")).toBe("120px");
+    expect(content.style.getPropertyValue("--radix-accordion-content-height")).toBe("126px");
+
+    controller.destroy();
+  });
+
+  it("does not grow the measurement when the observer fires for a padded keyframe panel whose descendants consume the panel vars", async () => {
+    await withResizeObserver((fire) => {
+      const { contents, controller } = setup();
+      const content = contents[0]!;
+      const padding = 16;
+      let naturalHeight = 120;
+
+      content.style.animationName = "accordion-open";
+      content.style.animationDuration = "30ms";
+      content.style.animationDelay = "0ms";
+      content.style.transitionDuration = "0s";
+
+      // An inner element sized by --accordion-panel-height, inside a panel with padding.
+      Object.defineProperty(content, "scrollHeight", {
+        configurable: true,
+        get: () => {
+          const height = content.style.getPropertyValue("--accordion-panel-height").trim();
+          return (height === "auto" ? naturalHeight : Number.parseFloat(height) || 0) + padding;
+        },
+      });
+      Object.defineProperty(content, "scrollWidth", {
+        configurable: true,
+        get: () => 240,
+      });
+
+      controller.expand("one");
+      expect(content.style.getPropertyValue("--accordion-panel-height")).toBe("136px");
+
+      fire(0);
+      fire(0);
+      fire(0);
+      expect(content.style.getPropertyValue("--accordion-panel-height")).toBe("136px");
+      expect(content.style.getPropertyValue("--radix-accordion-content-height")).toBe("136px");
+      expect(content.style.getPropertyValue("--accordion-panel-width")).toBe("240px");
+
+      // Content that really grows while the panel opens is still picked up.
+      naturalHeight = 150;
+      fire(0);
+      expect(content.style.getPropertyValue("--accordion-panel-height")).toBe("166px");
+
+      controller.destroy();
+    });
+  });
+
+  it("keeps a keyframe panel's vars untouched when the observer fires and nothing changed", async () => {
+    await withResizeObserver((fire) => {
+      const { contents, controller } = setup();
+      const content = contents[0]!;
+      mockScrollSize(content, 120, 240);
+
+      content.style.animationName = "accordion-open";
+      content.style.animationDuration = "30ms";
+      content.style.animationDelay = "0ms";
+      content.style.transitionDuration = "0s";
+
+      controller.expand("one");
+
+      const writes: string[] = [];
+      const setProperty = content.style.setProperty.bind(content.style);
+      content.style.setProperty = (name: string, value: string | null, priority?: string) => {
+        writes.push(name);
+        setProperty(name, value, priority);
+      };
+
+      fire(0);
+      expect(writes).toEqual([]);
+      expect(content.style.getPropertyValue("--accordion-panel-height")).toBe("120px");
+
+      controller.destroy();
+    });
+  });
+
+  it("follows content that resizes while a transition panel opens", async () => {
+    await withResizeObserver((fire) => {
+      const { contents, controller } = setup();
+      const content = contents[0]!;
+      const setSize = mockScrollSize(content, 120, 240);
+      content.style.transitionProperty = "height";
+      content.style.transitionDuration = "30ms";
+      content.style.transitionDelay = "0ms";
+
+      controller.expand("one");
+      expect(content.style.getPropertyValue("--accordion-panel-height")).toBe("120px");
+
+      setSize(150, 240);
+      fire(0);
+      expect(content.style.getPropertyValue("--accordion-panel-height")).toBe("150px");
+      expect(content.style.getPropertyValue("--radix-accordion-content-height")).toBe("150px");
+
+      controller.destroy();
+    });
+  });
+
   it("does not remeasure a settled keyframe panel when another item opens in multiple mode", async () => {
     const { contents, controller } = setup({ options: { multiple: true } });
     const firstContent = contents[0]!;
