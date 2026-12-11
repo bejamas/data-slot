@@ -17,6 +17,8 @@ import { on, onRoot, emit } from "@data-slot/core";
 const ORIENTATIONS = ["horizontal", "vertical"] as const;
 type AccordionOrientation = (typeof ORIENTATIONS)[number];
 type AccordionMotionStrategy = "css-transition" | "css-animation" | "none";
+/** Padding-box height and width, then border-box height and width. */
+type PanelSize = [height: number, width: number, borderBoxHeight: number, borderBoxWidth: number];
 const SIZE_TRANSITION_PROPERTIES = new Set([
   "all",
   "height",
@@ -190,6 +192,7 @@ interface AccordionItemRecord {
   content: HTMLElement;
   presence: ReturnType<typeof createPresenceLifecycle>;
   sizeObserver: ResizeObserver | null;
+  motionStrategy: AccordionMotionStrategy;
   idleAnimationName: string | null;
   idleAnimationSuppressed: boolean;
   openSettleRafId: number | null;
@@ -259,15 +262,49 @@ export function createAccordion(
   const cleanups: Array<() => void> = [];
   const itemRecords: AccordionItemRecord[] = [];
 
-  const setPanelSizeVars = (item: AccordionItemRecord, height: string, width: string) => {
+  const setPanelSizeVars = (
+    item: AccordionItemRecord,
+    height: string,
+    width: string,
+    borderBoxHeight = height,
+    borderBoxWidth = width
+  ) => {
     item.content.style.setProperty("--accordion-panel-height", height);
     item.content.style.setProperty("--accordion-panel-width", width);
-    item.content.style.setProperty("--radix-accordion-content-height", height);
-    item.content.style.setProperty("--radix-accordion-content-width", width);
+    item.content.style.setProperty("--radix-accordion-content-height", borderBoxHeight);
+    item.content.style.setProperty("--radix-accordion-content-width", borderBoxWidth);
   };
 
-  const setPanelSizePx = (item: AccordionItemRecord, height: number, width: number) => {
-    setPanelSizeVars(item, `${height}px`, `${width}px`);
+  const setPanelSizePx = (
+    item: AccordionItemRecord,
+    height: number,
+    width: number,
+    borderBoxHeight = height,
+    borderBoxWidth = width
+  ) => {
+    setPanelSizeVars(
+      item,
+      `${height}px`,
+      `${width}px`,
+      `${borderBoxHeight}px`,
+      `${borderBoxWidth}px`
+    );
+  };
+
+  // Base UI sizes the panel with its padding box (scrollHeight). Radix measures
+  // the border box, and its keyframes set that as the panel's height, so the
+  // Radix-named vars add the border.
+  const readPanelSize = (item: AccordionItemRecord): PanelSize => {
+    const { scrollHeight, scrollWidth } = item.content;
+    const style = getComputedStyle(item.content);
+    const px = (value: string) => Number.parseFloat(value) || 0;
+
+    return [
+      scrollHeight,
+      scrollWidth,
+      scrollHeight + px(style.borderTopWidth) + px(style.borderBottomWidth),
+      scrollWidth + px(style.borderLeftWidth) + px(style.borderRightWidth),
+    ];
   };
 
   const setPanelSizeAuto = (item: AccordionItemRecord) => {
@@ -279,13 +316,32 @@ export function createAccordion(
   };
 
   const syncPanelSizePx = (item: AccordionItemRecord) => {
-    setPanelSizePx(item, item.content.scrollHeight, item.content.scrollWidth);
+    setPanelSizePx(item, ...readPanelSize(item));
   };
 
   const hasAutoPanelSize = (item: AccordionItemRecord) => {
     const height = item.content.style.getPropertyValue("--accordion-panel-height").trim();
     const width = item.content.style.getPropertyValue("--accordion-panel-width").trim();
     return height === "auto" && width === "auto";
+  };
+
+  // Runs on every frame of an opening panel. A descendant sized by the panel
+  // vars reads the last measurement back, so with padding on the panel a plain
+  // re-read grows on each call. Keyframe panels are measured with the vars
+  // released, as on open, and only when the size no longer matches them.
+  const resyncOpeningPanelSize = (item: AccordionItemRecord) => {
+    if (item.motionStrategy === "css-animation") {
+      const { content } = item;
+      if (
+        content.style.getPropertyValue("--accordion-panel-height") === `${content.scrollHeight}px` &&
+        content.style.getPropertyValue("--accordion-panel-width") === `${content.scrollWidth}px`
+      ) {
+        return;
+      }
+      setPanelSizeAuto(item);
+    }
+
+    syncPanelSizePx(item);
   };
 
   const clearSuppressClickTracking = (item: AccordionItemRecord) => {
@@ -512,6 +568,7 @@ export function createAccordion(
       applyOpenVisibility(item);
       const style = getComputedStyle(item.content);
       const motionStrategy = getMotionStrategy(style);
+      item.motionStrategy = motionStrategy;
       if (motionStrategy === "css-animation") {
         measurePanelWithAnimationSuppressed(item);
       } else {
@@ -523,7 +580,7 @@ export function createAccordion(
     }
   };
 
-  const syncItemState = (item: AccordionItemRecord, closeSize?: [number, number]) => {
+  const syncItemState = (item: AccordionItemRecord, closeSize?: PanelSize) => {
     const open = expandedValues.has(item.value);
     const wasOpen = item.trigger.getAttribute("aria-expanded") === "true";
     // A settled item has nothing to write; only mid-motion items need re-syncing
@@ -539,6 +596,7 @@ export function createAccordion(
       applyOpenVisibility(item);
       const style = getComputedStyle(item.content);
       const motionStrategy = getMotionStrategy(style);
+      item.motionStrategy = motionStrategy;
       if (motionStrategy === "css-animation") {
         measurePanelWithAnimationSuppressed(item, () => {
           if (!wasOpen) {
@@ -620,10 +678,10 @@ export function createAccordion(
       (item) => expandedValues.has(item.value) !== nextExpanded.has(item.value)
     );
     // Measure closing panels before any write dirties the tree
-    const closeSizes = new Map<AccordionItemRecord, [number, number]>();
+    const closeSizes = new Map<AccordionItemRecord, PanelSize>();
     for (const item of changing) {
       if (expandedValues.has(item.value)) {
-        closeSizes.set(item, [item.content.scrollHeight, item.content.scrollWidth]);
+        closeSizes.set(item, readPanelSize(item));
       }
     }
     changing.forEach(enablePanelAnimation);
@@ -683,6 +741,7 @@ export function createAccordion(
         },
       }),
       sizeObserver: null,
+      motionStrategy: "none",
       idleAnimationName: null,
       idleAnimationSuppressed: false,
       openSettleRafId: null,
@@ -697,7 +756,7 @@ export function createAccordion(
       record.sizeObserver = new ResizeObserver(() => {
         if (!expandedValues.has(record.value) || record.presence.isExiting) return;
         if (hasAutoPanelSize(record)) return;
-        syncPanelSizePx(record);
+        resyncOpeningPanelSize(record);
       });
       record.sizeObserver.observe(content);
     }
