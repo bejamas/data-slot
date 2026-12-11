@@ -270,6 +270,7 @@ export function createSelect(
   const highlightSelectedItem = () =>
     updateHighlight(selectedItem ? enabledItems.indexOf(selectedItem) : -1, false, false);
   const clearHighlightAndFocusContent = () => {
+    typeahead.reset();
     clearHighlight();
     focusElement(content);
   };
@@ -492,6 +493,7 @@ export function createSelect(
       case "ArrowDown":
         e.preventDefault();
         keyboardMode = true;
+        typeahead.reset();
         updateHighlight(
           highlightedIndex === -1 ? 0 : Math.min(highlightedIndex + 1, len - 1)
         );
@@ -499,6 +501,7 @@ export function createSelect(
       case "ArrowUp":
         e.preventDefault();
         keyboardMode = true;
+        typeahead.reset();
         updateHighlight(
           highlightedIndex === -1 ? len - 1 : Math.max(highlightedIndex - 1, 0)
         );
@@ -506,17 +509,27 @@ export function createSelect(
       case "Home":
         e.preventDefault();
         keyboardMode = true;
+        typeahead.reset();
         updateHighlight(0);
         break;
       case "End":
         e.preventDefault();
         keyboardMode = true;
+        typeahead.reset();
         updateHighlight(len - 1);
         break;
       case "Enter":
-      case " ":
         e.preventDefault();
         if (highlightedIndex >= 0) selectItem(enabledItems[highlightedIndex]!);
+        break;
+      case " ":
+        e.preventDefault();
+        // Space extends a multi-word search ("new y"); otherwise it selects.
+        if (typeahead.continues(" ", getEnabledLabels())) {
+          handleTypeahead(" ");
+        } else if (highlightedIndex >= 0) {
+          selectItem(enabledItems[highlightedIndex]!);
+        }
         break;
       case "Tab":
         // Skip focus restore to allow normal tab navigation
@@ -534,12 +547,10 @@ export function createSelect(
     }
   };
 
+  const getEnabledLabels = () => enabledItems.map((el) => getItemLabelText(el));
+
   const handleTypeahead = (char: string) => {
-    const matchIndex = typeahead.match(
-      char,
-      enabledItems.map((el) => getItemLabelText(el)),
-      highlightedIndex
-    );
+    const matchIndex = typeahead.match(char, getEnabledLabels(), highlightedIndex);
 
     if (matchIndex !== -1) {
       keyboardMode = true;
@@ -624,6 +635,7 @@ export function createSelect(
       if (item && !isItemDisabled(item)) {
         const index = itemToIndex.get(item);
         if (index !== undefined && index !== highlightedIndex) {
+          typeahead.reset();
           updateHighlight(index, true);
         }
       } else {

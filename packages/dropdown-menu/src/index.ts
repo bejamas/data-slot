@@ -492,13 +492,14 @@ export function createDropdownMenu(
       updateOpenState(false, { source, reason: "select" });
     }
   };
+  const getEnabledLabels = () => itemCollection.enabled.map((item) => item.el.textContent?.trim() ?? "");
+  const activateHighlightedItem = () => {
+    const record = highlightedItem ? itemCollection.recordFor(highlightedItem) : null;
+    if (record) activateItem(record, "keyboard");
+  };
   const handleTypeahead = (char: string) => {
     const currentIndex = highlightedItem ? (itemCollection.enabledIndex(highlightedItem) ?? -1) : -1;
-    const matchIndex = typeahead.match(
-      char,
-      itemCollection.enabled.map((item) => item.el.textContent?.trim() ?? ""),
-      currentIndex,
-    );
+    const matchIndex = typeahead.match(char, getEnabledLabels(), currentIndex);
 
     if (matchIndex !== -1) {
       keyboardMode = true;
@@ -584,6 +585,7 @@ export function createDropdownMenu(
         case "ArrowDown":
           event.preventDefault();
           keyboardMode = true;
+          typeahead.reset();
           updateHighlight(
             itemCollection.enabled[
               highlightedItem ? ((itemCollection.enabledIndex(highlightedItem) ?? -1) + 1) % itemCount : 0
@@ -594,6 +596,7 @@ export function createDropdownMenu(
         case "ArrowUp":
           event.preventDefault();
           keyboardMode = true;
+          typeahead.reset();
           updateHighlight(
             itemCollection.enabled[
               highlightedItem
@@ -606,6 +609,7 @@ export function createDropdownMenu(
         case "Home":
           event.preventDefault();
           keyboardMode = true;
+          typeahead.reset();
           updateHighlight(itemCollection.enabled[0]?.el ?? null, {
             source: "keyboard",
             focus: true,
@@ -614,19 +618,23 @@ export function createDropdownMenu(
         case "End":
           event.preventDefault();
           keyboardMode = true;
+          typeahead.reset();
           updateHighlight(itemCollection.enabled[itemCount - 1]?.el ?? null, {
             source: "keyboard",
             focus: true,
           });
           break;
         case "Enter":
+          event.preventDefault();
+          activateHighlightedItem();
+          break;
         case " ":
           event.preventDefault();
-          if (highlightedItem) {
-            const highlightedRecord = itemCollection.recordFor(highlightedItem);
-            if (highlightedRecord) {
-              activateItem(highlightedRecord, "keyboard");
-            }
+          // Space extends a multi-word search ("new fo"); otherwise it activates.
+          if (typeahead.continues(" ", getEnabledLabels())) {
+            handleTypeahead(" ");
+          } else {
+            activateHighlightedItem();
           }
           break;
         default:
@@ -651,11 +659,13 @@ export function createDropdownMenu(
         }
       }
       if (itemEl && itemCollection.isEnabled(itemEl)) {
+        if (itemEl !== highlightedItem) typeahead.reset();
         updateHighlight(itemEl, {
           source: "pointer",
           focus: true,
         });
       } else if (highlightedItem) {
+        typeahead.reset();
         updateHighlight(null, {
           source: "pointer",
           focus: false,
@@ -665,6 +675,7 @@ export function createDropdownMenu(
     }),
     on(content, "pointerleave", (event) => {
       if (!highlightItemOnHover || !isHoverPointer(event) || keyboardMode || !highlightedItem) return;
+      typeahead.reset();
       updateHighlight(null, {
         source: "pointer",
         focus: false,

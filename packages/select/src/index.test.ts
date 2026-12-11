@@ -1146,6 +1146,119 @@ describe("Select", () => {
 
       controller.destroy();
     });
+
+    describe("Space", () => {
+      const placesHtml = `
+        <div data-slot="select" id="root">
+          <button data-slot="select-trigger">
+            <span data-slot="select-value"></span>
+          </button>
+          <div data-slot="select-content">
+            <div data-slot="select-item" data-value="nj">New Jersey</div>
+            <div data-slot="select-item" data-value="ny">New York</div>
+            <div data-slot="select-item" data-value="nv">Nevada</div>
+          </div>
+        </div>
+      `;
+      const press = (content: HTMLElement, ...keys: string[]) => {
+        for (const key of keys) {
+          content.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+        }
+      };
+
+      it("continues a multi-word search instead of selecting", () => {
+        const { trigger, content, items, controller } = setup({}, placesHtml);
+
+        trigger.click();
+        press(content, "n", "e", "w", " ");
+        expect(controller.isOpen).toBe(true);
+        expect(controller.value).toBeNull();
+
+        press(content, "y");
+        expect(items[1]?.hasAttribute("data-highlighted")).toBe(true);
+
+        controller.destroy();
+      });
+
+      it("selects when the search cannot continue with a space", () => {
+        const { trigger, content, controller } = setup({}, placesHtml);
+
+        trigger.click();
+        // No label starts with "nev "
+        press(content, "n", "e", "v", " ");
+
+        expect(controller.value).toBe("nv");
+        expect(controller.isOpen).toBe(false);
+
+        controller.destroy();
+      });
+
+      it("selects the highlighted item after typing a character that matches nothing", () => {
+        const { trigger, content, controller } = setup({}, placesHtml);
+
+        trigger.click();
+        press(content, "ArrowDown", "z", " ");
+
+        expect(controller.value).toBe("nj");
+
+        controller.destroy();
+      });
+
+      it("selects after arrow navigation ends the search", () => {
+        const { trigger, content, controller } = setup({}, placesHtml);
+
+        trigger.click();
+        // "new" highlights New Jersey; ArrowDown moves to New York
+        press(content, "n", "e", "w", "ArrowDown", " ");
+
+        expect(controller.value).toBe("ny");
+
+        controller.destroy();
+      });
+
+      it("selects after hovering another item ends the search", () => {
+        const { trigger, content, items, controller } = setup({}, placesHtml);
+
+        trigger.click();
+        press(content, "n", "e", "w");
+        items[1]?.dispatchEvent(
+          new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" })
+        );
+        press(content, " ");
+
+        expect(controller.value).toBe("ny");
+
+        controller.destroy();
+      });
+
+      it("selects once the search has timed out", async () => {
+        const { trigger, content, controller } = setup({}, placesHtml);
+
+        trigger.click();
+        press(content, "n", "e", "w");
+        await new Promise((resolve) => setTimeout(resolve, 550));
+        press(content, " ");
+
+        expect(controller.value).toBe("nj");
+
+        controller.destroy();
+      });
+
+      it("does not keep the search alive when it selects nothing", async () => {
+        const { trigger, content, items, controller } = setup({}, placesHtml);
+
+        trigger.click();
+        press(content, "n", "e", "w", " ");
+        await new Promise((resolve) => setTimeout(resolve, 550));
+        // The search has timed out, so this is a fresh "n", not "new n"
+        press(content, "n");
+        expect(items[0]?.hasAttribute("data-highlighted")).toBe(true);
+        press(content, " ");
+        expect(controller.value).toBe("nj");
+
+        controller.destroy();
+      });
+    });
   });
 
   describe("pointer interaction", () => {
